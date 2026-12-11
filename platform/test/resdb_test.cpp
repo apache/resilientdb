@@ -145,6 +145,52 @@ class ResDBTest : public Test {
   std::vector<std::thread> server_thread_;
 };
 
+TEST_F(ResDBTest, AuthenticateRecoveryBatchBeforeQueueing) {
+  auto config = GetConfig(1);
+  config.SetTestMode(true);
+  ConsensusManagerPBFT manager(config,
+                               std::make_unique<ResDBTestManager>(config));
+  SignatureVerifier signer(config.GetPrivateKey(),
+                           config.GetPublicKeyCertificateInfo());
+  RecoveryResponse batch;
+  auto* entry = batch.add_request();
+  entry->set_type(Request::TYPE_PREPARE);
+  entry->set_sender_id(config.GetSelfInfo().id());
+  entry->set_seq(1);
+  auto signature = signer.SignMessage(entry->SerializeAsString());
+  ASSERT_TRUE(signature.ok());
+
+  auto submit = [&]() {
+    auto response = std::make_unique<Request>();
+    batch.SerializeToString(response->mutable_data());
+    return manager.ProcessRecoveryDataResponse(std::make_unique<Context>(),
+                                              std::move(response));
+  };
+  EXPECT_EQ(submit(), -2);  // A missing signature rejects the entire batch.
+  *batch.add_signature() = *signature;
+  EXPECT_EQ(submit(), 0);
+  auto* extra = batch.add_request();
+  extra->set_type(Request::TYPE_QUERY);
+  extra->set_sender_id(config.GetSelfInfo().id());
+  auto extra_signature = signer.SignMessage(extra->SerializeAsString());
+  ASSERT_TRUE(extra_signature.ok());
+  *batch.add_signature() = *extra_signature;
+  EXPECT_EQ(submit(), -2);
+  batch.mutable_request()->RemoveLast();
+  batch.mutable_signature()->RemoveLast();
+  entry = batch.mutable_request(0);
+  entry->set_is_recovery(true);  // Legacy WAL reader annotation.
+  EXPECT_EQ(submit(), 0);
+  entry->set_seq(2);
+  EXPECT_EQ(submit(), -2);
+  entry->set_seq(1);
+  entry->set_sender_id(config.GetSelfInfo().id() + 1);
+  signature = signer.SignMessage(entry->SerializeAsString());
+  ASSERT_TRUE(signature.ok());
+  *batch.mutable_signature(0) = *signature;
+  EXPECT_EQ(submit(), -2);
+}
+
 TEST_F(ResDBTest, TestPBFTService) {
   for (int i = 1; i <= 4; ++i) {
     StartOneServer(i);

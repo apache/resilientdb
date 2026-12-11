@@ -232,6 +232,21 @@ bool SignatureVerifier::VerifyMessage(const std::string& message,
   return VerifyMessage(message, *public_key, info.signature());
 }
 
+bool SignatureVerifier::VerifyReplicaMessage(const std::string& message,
+                                            const SignatureInfo& signature) {
+  KeyInfo key;
+  {
+    std::shared_lock<std::shared_mutex> lock(mutex_);
+    auto it = keys_.find(signature.node_id());
+    if (it == keys_.end() ||
+        it->second.public_key_info().type() != CertificateKeyInfo::REPLICA) {
+      return false;
+    }
+    key = it->second.public_key_info().key();
+  }
+  return VerifyMessage(message, key, signature.signature());
+}
+
 absl::StatusOr<SignatureInfo> SignatureVerifier::SignCertificateKeyInfo(
     const CertificateKeyInfo& info) {
   std::string str;
@@ -272,7 +287,7 @@ bool SignatureVerifier::VerifyMessage(const std::string& message,
     case SignatureInfo::ECDSA:
       return utils::ECDSAVerifyString(message, public_key.key(), signature);
     default:
-      return true;
+      return false;
   }
 }
 

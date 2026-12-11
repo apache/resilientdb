@@ -272,6 +272,27 @@ TEST_F(ConsensusManagerTest, DiscoverNewClient) {
   EXPECT_EQ(client_infos.size(), 1);
 }
 
+TEST_F(ConsensusManagerTest, ReplicaMessagesRequireAnEnvelopeSignature) {
+  EXPECT_CALL(*impl_, ConsensusCommit(_, _)).Times(0);
+  for (auto type : {Request::TYPE_PRE_PREPARE, Request::TYPE_PREPARE,
+                    Request::TYPE_COMMIT, Request::TYPE_VIEWCHANGE,
+                    Request::TYPE_NEWVIEW, Request::TYPE_CHECKPOINT,
+                    Request::TYPE_STATUS_SYNC, Request::TYPE_RECOVERY_DATA,
+                    Request::TYPE_RECOVERY_DATA_RESP}) {
+    SCOPED_TRACE(type);
+    Request request;
+    request.set_type(type);
+    ResDBMessage envelope;
+    ASSERT_TRUE(request.SerializeToString(envelope.mutable_data()));
+    auto input = std::make_unique<DataInfo>();
+    input->data_len = envelope.ByteSizeLong();
+    input->buff = malloc(input->data_len);
+    ASSERT_NE(input->buff, nullptr);
+    ASSERT_TRUE(envelope.SerializeToArray(input->buff, input->data_len));
+    EXPECT_EQ(impl_->Process(std::make_unique<Context>(), std::move(input)), -2);
+  }
+}
+
 TEST_F(ConsensusManagerTest, DispatchOK) {
   Request expected_request;
   expected_request.set_type(Request::TYPE_CLIENT_REQUEST);
