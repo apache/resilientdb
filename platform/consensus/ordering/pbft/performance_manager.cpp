@@ -18,6 +18,15 @@
  */
 
 #include "platform/consensus/ordering/pbft/performance_manager.h"
+namespace {
+
+// Upper bound of replica ids; must match std::bitset<128> in
+// TransactionCollector.
+constexpr int64_t kMaxVoteReplicas = 128;
+
+}  // namespace
+
+
 
 #include <glog/logging.h>
 
@@ -198,6 +207,24 @@ CollectorResultCode PerformanceManager::AddResponseMsg(
   if (!batch_response->ParseFromString(request->data()) ||
       request->seq() == 0) {
     LOG(ERROR) << "parse response fail:" << request->data().size()
+               << " seq:" << request->seq();
+    return CollectorResultCode::INVALID;
+  }
+
+  // SECURITY (CWE-787): same bypass as ResponseManager -- this path reaches
+  // TransactionCollector::AddRequest without the MessageManager checks.
+  const int64_t sender_id = request->sender_id();
+  bool known_sender = false;
+  if (sender_id >= 0 && sender_id < kMaxVoteReplicas) {
+    for (const auto& replica : config_.GetReplicaInfos()) {
+      if (replica.id() == sender_id) {
+        known_sender = true;
+        break;
+      }
+    }
+  }
+  if (!known_sender) {
+    LOG(ERROR) << " invalid response sender_id:" << sender_id
                << " seq:" << request->seq();
     return CollectorResultCode::INVALID;
   }

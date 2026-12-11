@@ -192,6 +192,37 @@ int ConsensusManager::Process(std::unique_ptr<Context> context,
                  << " is recovery:" << request->is_recovery();
       return -2;
     }
+
+    // SECURITY (CWE-345): VerifyMessage() resolves the public key from the
+    // node_id carried *inside* the signature, so it only proves that some
+    // registered key signed this payload. It does not prove that the signer is
+    // the replica the request claims to come from. PBFT counts votes by
+    // request->sender_id(), so without this check a single key holder can cast
+    // votes under other replicas' ids and reach the 2f+1 quorum alone.
+    // Client-originated traffic is excluded: those messages are signed by the
+    // client key while sender_id carries the proxy replica. TYPE_RESPONSE is
+    // excluded here but covered by the range+membership checks in
+    // ResponseManager/PerformanceManager.
+    switch (request->type()) {
+      case Request::TYPE_PRE_PREPARE:
+      case Request::TYPE_PREPARE:
+      case Request::TYPE_COMMIT:
+      case Request::TYPE_CHECKPOINT:
+      case Request::TYPE_VIEWCHANGE:
+      case Request::TYPE_NEWVIEW:
+      case Request::TYPE_STATUS_SYNC: {
+        const int64_t signer_id = message.signature().node_id();
+        if (signer_id != request->sender_id()) {
+          LOG(ERROR) << "sender_id/signature mismatch: sender_id:"
+                     << request->sender_id() << " signed_by:" << signer_id
+                     << " type:" << request->type();
+          return -2;
+        }
+        break;
+      }
+      default:
+        break;
+    }
   } else {
   }
 
