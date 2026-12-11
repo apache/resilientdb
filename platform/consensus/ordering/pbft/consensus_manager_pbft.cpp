@@ -320,33 +320,41 @@ int ConsensusManagerPBFT::ProcessRecoveryData(
 
 int ConsensusManagerPBFT::ProcessRecoveryDataResponse(
     std::unique_ptr<Context> context, std::unique_ptr<Request> request) {
-  recovery_queue_.Push(std::move(request));
+  auto batch = std::make_unique<RecoveryResponse>();
+  if (!batch->ParseFromString(request->data()) ||
+      batch->request_size() != batch->signature_size()) {
+    return -2;
+  }
+
+  // Authenticate the entire batch before any entry can affect consensus.
+  for (int i = 0; i < batch->request_size(); ++i) {
+    auto* entry = batch->mutable_request(i);
+    // Older WAL readers mark records for local replay after parsing them.
+    // Remove this annotation to recover the original signed request.
+    entry->clear_is_recovery();
+    if ((entry->type() != Request::TYPE_PRE_PREPARE &&
+         entry->type() != Request::TYPE_PREPARE &&
+         entry->type() != Request::TYPE_COMMIT) ||
+        entry->force_recovery() ||
+        !VerifyReplicaRequest(*entry, entry->SerializeAsString(),
+                              batch->signature(i))) {
+      return -2;
+    }
+  }
+  recovery_queue_.Push(std::move(batch));
   return 0;
 }
 
 void ConsensusManagerPBFT::RemoteRecoveryProcess() {
-  uint64_t last_recovery = 0;
-  std::set<uint64_t> data;
-
   while (IsRunning()) {
-    auto request = recovery_queue_.Pop();
-    if (request == nullptr) {
+    auto batch = recovery_queue_.Pop();
+    if (batch == nullptr) {
       continue;
     }
 
-    RecoveryResponse recovery_data;
-    if (!recovery_data.ParseFromString(request->data())) {
-      LOG(ERROR) << "parse checkpont data fail:";
-      continue;
-    }
-
-    LOG(ERROR) << " receive recovery  data from " << request->sender_id()
-               << " data size:" << recovery_data.request_size()
-               << " signrue:" << recovery_data.signature_size();
-
-    for (int i = 0; i < recovery_data.request().size(); i++) {
-      uint64_t seq = recovery_data.request(i).seq();
-      int type = recovery_data.request(i).type();
+    for (int i = 0; i < batch->request_size(); i++) {
+      uint64_t seq = batch->request(i).seq();
+      int type = batch->request(i).type();
       if (checkpoint_manager_->IsCommitted(seq)) {
         LOG(ERROR) << " check recovery remote seq:" << seq << " type:" << type
                    << " has been recovered.";
@@ -361,12 +369,11 @@ void ConsensusManagerPBFT::RemoteRecoveryProcess() {
       }
 
       auto context = std::make_unique<Context>();
-      context->signature = recovery_data.signature(i);
-      auto request = std::make_unique<Request>(recovery_data.request(i));
-      view_change_manager_->SetCurrentViewAndNewPrimary(
-          request->current_view());
-      request->set_force_recovery(true);
-
+      context->signature = batch->signature(i);
+      auto request = std::make_unique<Request>(batch->request(i));
+      if (request->current_view() != system_info_->GetCurrentView()) {
+        continue;
+      }
       InternalConsensusCommit(std::move(context), std::move(request));
     }
   }

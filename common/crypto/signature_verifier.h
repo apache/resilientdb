@@ -60,6 +60,8 @@ class SignatureVerifier : public SignatureVerifierInterface {
   // Verify messages using the public key from the sender.
   virtual bool VerifyMessage(const std::string& message,
                              const SignatureInfo& sign);
+  bool VerifyReplicaMessage(const std::string& message,
+                            const SignatureInfo& sign);
   bool VerifyMessage(const google::protobuf::Message& message,
                      const SignatureInfo& sign);
   bool VerifyKey(const CertificateKeyInfo& info, const SignatureInfo& sign);

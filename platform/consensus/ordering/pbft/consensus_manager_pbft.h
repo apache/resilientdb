@@ -94,7 +94,7 @@ class ConsensusManagerPBFT : public ConsensusManager {
       request_complained_;
   std::mutex mutex_;
   std::thread recovery_thread_;
-  LockFreeQueue<Request> recovery_queue_;
+  LockFreeQueue<RecoveryResponse> recovery_queue_;
 };
 
 }  // namespace resdb

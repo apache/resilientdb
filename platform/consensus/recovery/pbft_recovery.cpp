@@ -238,8 +238,14 @@ int PBFTRecovery::GetData(const RecoveryRequest& request,
 
   for (const auto& it : res) {
     for (const auto& req : it.second) {
+      // View transitions are agreed by the view-change protocol.
+      if (req.second->type() == Request::TYPE_NEWVIEW) {
+        continue;
+      }
       *response.add_signature() = req.first->signature;
-      *response.add_request() = *req.second;
+      auto* entry = response.add_request();
+      *entry = *req.second;
+      entry->clear_is_recovery();
     }
   }
   return 0;
