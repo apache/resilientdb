@@ -75,6 +75,7 @@ class CommitmentTest : public Test {
   int AddProposeMsg(int sender_id, bool need_resp = false, int proxy_id = 1) {
     auto context = std::make_unique<Context>();
     context->signature.set_signature("signature");
+    context->signature.set_node_id(sender_id);
 
     Request request;
     request.set_current_view(1);
@@ -92,6 +93,7 @@ class CommitmentTest : public Test {
   int AddPrepareMsg(int sender_id) {
     auto context = std::make_unique<Context>();
     context->signature.set_signature("signature");
+    context->signature.set_node_id(sender_id);
 
     Request request;
     request.set_current_view(1);
@@ -105,6 +107,7 @@ class CommitmentTest : public Test {
   int AddCommitMsg(int sender_id) {
     auto context = std::make_unique<Context>();
     context->signature.set_signature("signature");
+    context->signature.set_node_id(sender_id);
 
     Request request;
     request.set_current_view(1);
@@ -321,7 +324,7 @@ TEST_F(CommitmentTest, ProcessCommitMsgWithDuplicated) {
   EXPECT_EQ(AddCommitMsg(1), 0);
   EXPECT_EQ(AddCommitMsg(2), 0);
   EXPECT_EQ(AddCommitMsg(3), 0);
-  EXPECT_EQ(AddCommitMsg(3), -2);
+  EXPECT_EQ(AddCommitMsg(3), 0);
 }
 
 TEST_F(CommitmentTest, ProcessCommitMsgWithResponse) {

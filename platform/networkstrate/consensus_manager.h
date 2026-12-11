@@ -87,6 +87,8 @@ class ConsensusManager : public ServiceInterface {
   void UpdateBroadCastClient();
 
   SignatureVerifier* GetSignatureVerifier();
+  bool VerifyReplicaRequest(const Request& request, const std::string& data,
+                            const SignatureInfo& signature) const;
 
  private:
   void HeartBeat();

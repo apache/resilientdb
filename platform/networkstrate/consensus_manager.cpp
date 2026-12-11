@@ -38,6 +38,23 @@ bool ReplicaExisted(const ReplicaInfo& replica_info,
   return false;
 }
 
+bool RequiresReplicaSignature(int type) {
+  switch (type) {
+    case Request::TYPE_PRE_PREPARE:
+    case Request::TYPE_PREPARE:
+    case Request::TYPE_COMMIT:
+    case Request::TYPE_CHECKPOINT:
+    case Request::TYPE_VIEWCHANGE:
+    case Request::TYPE_NEWVIEW:
+    case Request::TYPE_STATUS_SYNC:
+    case Request::TYPE_RECOVERY_DATA:
+    case Request::TYPE_RECOVERY_DATA_RESP:
+      return true;
+    default:
+      return false;
+  }
+}
+
 }  // namespace
 
 ConsensusManager::ConsensusManager(const ResDBConfig& config)
@@ -182,17 +199,17 @@ int ConsensusManager::Process(std::unique_ptr<Context> context,
     return Dispatch(std::move(context), std::move(request));
   }
 
-  // Check if the certificate is valid.
-  if (message.has_signature() && verifier_) {
-    bool valid = verifier_->VerifyMessage(message.data(), message.signature());
-    if (!valid) {
-      LOG(ERROR) << "request is not valid:"
-                 << message.signature().DebugString();
-      LOG(ERROR) << " msg:" << message.data().size()
-                 << " is recovery:" << request->is_recovery();
+  // Replay flags are set by the local log reader, never by a network peer.
+  if (request->is_recovery() || request->force_recovery()) {
+    return -2;
+  }
+  if (RequiresReplicaSignature(request->type())) {
+    if (!VerifyReplicaRequest(*request, message.data(), message.signature())) {
       return -2;
     }
-  } else {
+  } else if (message.has_signature() && verifier_ &&
+             !verifier_->VerifyMessage(message.data(), message.signature())) {
+    return -2;
   }
 
   // forward the signature to the request so that it can be included in the
@@ -203,6 +220,21 @@ int ConsensusManager::Process(std::unique_ptr<Context> context,
   //         << " from:" << request->sender_id();
 
   return Dispatch(std::move(context), std::move(request));
+}
+
+bool ConsensusManager::VerifyReplicaRequest(
+    const Request& request, const std::string& data,
+    const SignatureInfo& signature) const {
+  if (!verifier_ || signature.signature().empty() ||
+      signature.node_id() != request.sender_id()) {
+    return false;
+  }
+  for (const auto& replica : config_.GetReplicaInfos()) {
+    if (replica.id() == signature.node_id()) {
+      return verifier_->VerifyReplicaMessage(data, signature);
+    }
+  }
+  return false;
 }
 
 // Dispatch the request if it is a heart beat message from other replica or a

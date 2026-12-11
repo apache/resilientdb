@@ -18,6 +18,15 @@
  */
 
 #include "platform/consensus/ordering/pbft/response_manager.h"
+namespace {
+
+// Upper bound of replica ids; must match std::bitset<128> in
+// TransactionCollector.
+constexpr int64_t kMaxVoteReplicas = 128;
+
+}  // namespace
+
+
 
 #include <glog/logging.h>
 
@@ -170,6 +179,25 @@ CollectorResultCode ResponseManager::AddResponseMsg(
                        const TransactionCollector::CollectorDataType*)>
         response_call_back) {
   if (request == nullptr) {
+    return CollectorResultCode::INVALID;
+  }
+
+  // SECURITY (CWE-787): this path reaches TransactionCollector::AddRequest
+  // directly and therefore bypasses the sender_id validation in
+  // MessageManager::AddConsensusMsg.
+  const int64_t sender_id = request->sender_id();
+  bool known_sender = false;
+  if (sender_id >= 0 && sender_id < kMaxVoteReplicas) {
+    for (const auto& replica : config_.GetReplicaInfos()) {
+      if (replica.id() == sender_id) {
+        known_sender = true;
+        break;
+      }
+    }
+  }
+  if (!known_sender) {
+    LOG(ERROR) << " invalid response sender_id:" << sender_id
+               << " seq:" << request->seq();
     return CollectorResultCode::INVALID;
   }
 

@@ -17,6 +17,7 @@
  * under the License.
  */
 
+import { resolveIngestionDocument } from "./research-document";
 import { SupabaseVectorStore } from "@llamaindex/supabase";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import dotenv from "dotenv";
@@ -271,6 +272,7 @@ export class LlamaService {
    * Ingests docs content using the pipeline (fire and forget)
    */
   async ingestDocs(filePaths: string[], forceReingestion = false): Promise<void> {
+    const sources = await Promise.all(filePaths.map(resolveIngestionDocument));
     try {
       console.info(`Starting docs ingestion for ${filePaths.join(", ")}`);
 
@@ -282,7 +284,7 @@ export class LlamaService {
 
       const documents: Document[] = [];
       
-      for (const file of filePaths) {
+      for (const [index, file] of filePaths.entries()) {
         console.log(`Processing file: ${file}`);
 
         // Check if file is already parsed (skip in Vercel environment)
@@ -298,7 +300,7 @@ export class LlamaService {
           let chunksCount = 0;
           
           try {
-            const jsonObjects = await reader.loadJson(file);
+            const jsonObjects = await reader.loadJson(sources[index]);
 
             for (const jsonObj of jsonObjects) {
               if (jsonObj.pages && Array.isArray(jsonObj.pages)) {
