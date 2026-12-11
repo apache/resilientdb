@@ -19,7 +19,7 @@
 
 import { readFile } from "fs/promises";
 import { NextRequest, NextResponse } from "next/server";
-import { join } from "path";
+import { InvalidDocumentPath, resolveLocalDocument } from "@/lib/research-document";
 
 
 export async function GET(
@@ -27,18 +27,9 @@ export async function GET(
   { params }: { params: Promise<{ path: string[] }> },
 ) {
   try {
-   
-    // Await params before accessing its properties
     const { path } = await params;
-
-    // Reconstruct the file path
     const filePath = path.join("/");
-    const fullPath = join(process.cwd(), filePath);
-
-    // Security check - ensure we're only serving files from the documents folder
-    if (!filePath.startsWith("documents/")) {
-      return new NextResponse("Access denied", { status: 403 });
-    }
+    const fullPath = await resolveLocalDocument(filePath);
 
     // Read the file
     const fileBuffer = await readFile(fullPath);
@@ -74,6 +65,9 @@ export async function GET(
       },
     });
   } catch (error) {
+    if (error instanceof InvalidDocumentPath) {
+      return new NextResponse("Access denied", { status: 403 });
+    }
     console.error("Error serving file:", error);
     return new NextResponse("File not found", { status: 404 });
   }
