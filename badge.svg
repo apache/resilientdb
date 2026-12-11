@@ -1,20 +1,20 @@
-<svg width="135.6" height="20" viewBox="0 0 1356 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="lines of code: 156,136">
-  <title>lines of code: 156,136</title>
-  <linearGradient id="nNddU" x2="0" y2="100%">
+<svg width="135.6" height="20" viewBox="0 0 1356 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="lines of code: 156,261">
+  <title>lines of code: 156,261</title>
+  <linearGradient id="JfSbM" x2="0" y2="100%">
     <stop offset="0" stop-opacity=".1" stop-color="#EEE"/>
     <stop offset="1" stop-opacity=".1"/>
   </linearGradient>
-  <mask id="cfzDB"><rect width="1356" height="200" rx="30" fill="#FFF"/></mask>
-  <g mask="url(#cfzDB)">
+  <mask id="TUtOw"><rect width="1356" height="200" rx="30" fill="#FFF"/></mask>
+  <g mask="url(#TUtOw)">
     <rect width="796" height="200" fill="#555"/>
     <rect width="560" height="200" fill="#08C" x="796"/>
-    <rect width="1356" height="200" fill="url(#nNddU)"/>
+    <rect width="1356" height="200" fill="url(#JfSbM)"/>
   </g>
   <g aria-hidden="true" text-anchor="start" font-family="Verdana,DejaVu Sans,sans-serif" font-size="110">
     <text x="60" y="148" textLength="696" fill="#000" opacity="0.25">lines of code</text>
     <text x="50" y="138" textLength="696" fill="#fff">lines of code</text>
-    <text x="851" y="148" textLength="460" fill="#000" opacity="0.25">156,136</text>
-    <text x="841" y="138" textLength="460" fill="#fff">156,136</text>
+    <text x="851" y="148" textLength="460" fill="#000" opacity="0.25">156,261</text>
+    <text x="841" y="138" textLength="460" fill="#fff">156,261</text>
   </g>
   
 </svg>
