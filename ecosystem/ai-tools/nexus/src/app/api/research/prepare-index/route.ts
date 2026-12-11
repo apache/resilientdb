@@ -17,6 +17,7 @@
  * under the License.
  */
 
+import { InvalidDocumentPath } from "@/lib/research-document";
 import chalk from "chalk";
 import { NextRequest, NextResponse } from "next/server";
 import { config } from "../../../../config/environment";
@@ -94,6 +95,9 @@ export async function POST(req: NextRequest) {
         processingTimeMs: totalTime,
       });
     } catch (processingError) {
+      if (processingError instanceof InvalidDocumentPath) {
+        return NextResponse.json({ error: "Invalid document path" }, { status: 400 });
+      }
       console.error("Error preparing index:", processingError);
 
       // provide helpful error messages
@@ -117,10 +121,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error: errorMessage,
-          details:
-            processingError instanceof Error
-              ? processingError.message
-              : String(processingError),
         },
         { status: 500 },
       );

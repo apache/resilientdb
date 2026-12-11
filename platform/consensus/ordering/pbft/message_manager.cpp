@@ -18,6 +18,15 @@
  */
 
 #include "platform/consensus/ordering/pbft/message_manager.h"
+namespace {
+
+// Upper bound of replica ids; must match std::bitset<128> in
+// TransactionCollector.
+constexpr int64_t kMaxVoteReplicas = 128;
+
+}  // namespace
+
+
 
 #include <glog/logging.h>
 
@@ -177,6 +186,26 @@ CollectorResultCode MessageManager::AddConsensusMsg(
     const SignatureInfo& signature, std::unique_ptr<Request> request) {
   if (request == nullptr || !IsValidMsg(*request)) {
     LOG(ERROR) << " msg not invalid";
+    return CollectorResultCode::INVALID;
+  }
+
+  // SECURITY (CWE-787): sender_id is used to index a fixed-size
+  // std::bitset<128> in TransactionCollector::AddRequest without any bounds
+  // check. An out-of-range value is an out-of-bounds write, so the id must be
+  // a registered replica before it can reach that index.
+  const int64_t sender_id = request->sender_id();
+  bool known_sender = false;
+  if (sender_id >= 0 && sender_id < kMaxVoteReplicas) {
+    for (const auto& replica : config_.GetReplicaInfos()) {
+      if (replica.id() == sender_id) {
+        known_sender = true;
+        break;
+      }
+    }
+  }
+  if (!known_sender) {
+    LOG(ERROR) << " invalid sender_id:" << sender_id << " type:"
+               << request->type() << " seq:" << request->seq();
     return CollectorResultCode::INVALID;
   }
 

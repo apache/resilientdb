@@ -79,6 +79,16 @@ int TransactionCollector::AddRequest(
 
   int32_t sender_id = request->sender_id();
   std::string hash = request->hash();
+
+  // SECURITY (CWE-787) defense-in-depth: never let an out-of-range sender_id
+  // reach std::bitset<128>::operator[], which performs no bounds check.
+  // Callers are expected to validate against the replica set; this guard
+  // catches any path that still slipped through.
+  if (sender_id < 0 || sender_id >= 128) {
+    LOG(ERROR) << " sender_id out of range for vote bitset:" << sender_id
+               << " type:" << request->type() << " seq:" << request->seq();
+    return -2;
+  }
   int type = request->type();
   uint64_t seq = request->seq();
   uint64_t view = request->current_view();

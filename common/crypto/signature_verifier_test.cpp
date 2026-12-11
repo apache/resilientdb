@@ -38,6 +38,13 @@ TEST(SignatureVerifyTest, CalculateHash) {
   EXPECT_EQ(SignatureVerifier::CalculateHash("test"), expected_str);
 }
 
+TEST(SignatureVerifyTest, RejectUnsupportedKeyAlgorithm) {
+  KeyInfo key;
+  key.set_hash_type(SignatureInfo::NONE);
+  key.set_key("fixture");
+  EXPECT_FALSE(SignatureVerifier::VerifyMessage("message", key, "signature"));
+}
+
 KeyInfo GetKeyInfo(SecretKey key) {
   KeyInfo info;
   info.set_key(key.private_key());
@@ -64,13 +71,16 @@ class SignatureVerifyPTest
     return cert_info;
   }
 
-  CertificateKey GetPublicKeyInfo(SecretKey key, int64_t node_id) {
+  CertificateKey GetPublicKeyInfo(
+      SecretKey key, int64_t node_id,
+      CertificateKeyInfo::Type role = CertificateKeyInfo::REPLICA) {
     CertificateKey cert_key;
     cert_key.mutable_public_key_info()->mutable_key()->set_key(
         key.public_key());
     cert_key.mutable_public_key_info()->mutable_key()->set_hash_type(
         key.hash_type());
     cert_key.mutable_public_key_info()->set_node_id(node_id);
+    cert_key.mutable_public_key_info()->set_type(role);
 
     auto resp_info =
         admin_verifier_->SignCertificateKeyInfo(cert_key.public_key_info());
@@ -101,6 +111,11 @@ TEST_P(SignatureVerifyPTest, SignAndVerify) {
     SignatureVerifier verifier(GetKeyInfo(your_key), GetCertInfo(your_node_id));
     verifier.AddPublicKey(GetPublicKeyInfo(my_key, my_node_id));
     EXPECT_TRUE(verifier.VerifyMessage(message, *s_info));
+    EXPECT_TRUE(verifier.VerifyReplicaMessage(message, *s_info));
+    ASSERT_TRUE(verifier.AddPublicKey(
+        GetPublicKeyInfo(my_key, my_node_id, CertificateKeyInfo::CLIENT)));
+    EXPECT_TRUE(verifier.VerifyMessage(message, *s_info));
+    EXPECT_FALSE(verifier.VerifyReplicaMessage(message, *s_info));
   }
 }
 
