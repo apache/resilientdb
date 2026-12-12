@@ -21,6 +21,9 @@
 
 #include <glog/logging.h>
 
+#include "chain/storage/composite_key_codec.h"
+#include "chain/storage/proto/kv.pb.h"
+
 namespace resdb {
 namespace storage {
 
@@ -231,6 +234,52 @@ int MemoryDB::UpdateCompositeKey(const std::string& old_composite_key,
   ck_map_.erase(old_composite_key);
   ck_map_[new_composite_key] = "";
   return 0;
+}
+
+std::optional<Storage::SnapshotItems> MemoryDB::GetSnapshotItems() {
+  // Use LevelDB's ValueHistory encoding so indexed records retain their
+  // sequence or version when a follower installs the snapshot.
+  SnapshotItems items(ck_map_.begin(), ck_map_.end());
+  for (const auto& [key, versions] : kv_map_with_v_) {
+    ValueHistory history;
+    for (const auto& [value, version] : versions) {
+      auto* entry = history.add_value();
+      entry->set_value(value);
+      entry->set_version(version);
+    }
+    items.emplace_back(key, history.SerializeAsString());
+  }
+  for (const auto& [key, writes] : kv_map_with_seq_) {
+    ValueHistory history;
+    for (const auto& [value, seq] : writes) {
+      auto* entry = history.add_value();
+      entry->set_value(value);
+      entry->set_seq(seq);
+    }
+    items.emplace_back(key, history.SerializeAsString());
+  }
+  return items;
+}
+
+int MemoryDB::SetSnapshotItem(const std::string& key, const std::string& value) {
+  static const std::string prefix =
+      std::string(kCompositeKeyNamespace) + kCompositeKeyDelim;
+  if (value.empty() && key.compare(0, prefix.size(), prefix) == 0) {
+    return CreateCompositeKey(key);
+  }
+  ValueHistory history;
+  if (!history.ParseFromString(value) || history.value_size() == 0) {
+    return -1;
+  }
+  for (const auto& entry : history.value()) {
+    if (entry.version() > 0) {
+      kv_map_with_v_[key].emplace_back(entry.value(), entry.version());
+    } else {
+      kv_map_with_seq_[key].emplace_back(entry.value(), entry.seq());
+    }
+  }
+  // Legacy snapshot consumers also read the latest value via GetValue.
+  return SetValue(key, history.value().rbegin()->value());
 }
 
 void MemoryDB::Clear() {

@@ -488,6 +488,20 @@ int ResLevelDB::UpdateCompositeKey(const std::string& old_composite_key,
   return s.ok() ? 0 : -1;
 }
 
+std::optional<Storage::SnapshotItems> ResLevelDB::GetSnapshotItems() {
+  if (!Flush(/*should_sync=*/true)) return std::nullopt;
+  SnapshotItems items;
+  std::unique_ptr<leveldb::Iterator> it(
+      db_->NewIterator(leveldb::ReadOptions()));
+  for (it->SeekToFirst(); it->Valid(); it->Next()) {
+    if (it->key() != ckpt_key) {
+      items.emplace_back(it->key().ToString(), it->value().ToString());
+    }
+  }
+  if (!it->status().ok()) return std::nullopt;
+  return items;
+}
+
 std::vector<std::string> ResLevelDB::GetByCompositeKeyPrefix(
     const std::string& prefix) {
   std::vector<std::string> out;

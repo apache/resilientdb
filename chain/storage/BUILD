@@ -38,7 +38,9 @@ cc_library(
     srcs = ["memory_db.cpp"],
     hdrs = ["memory_db.h"],
     deps = [
+        ":composite_key_codec",
         ":storage",
+        "//chain/storage/proto:kv_cc_proto",
         "//common:comm",
     ],
 )
