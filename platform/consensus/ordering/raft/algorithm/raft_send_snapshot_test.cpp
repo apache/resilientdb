@@ -25,6 +25,8 @@
 #include <string>
 #include <vector>
 
+#include "chain/storage/composite_key_codec.h"
+#include "chain/storage/leveldb.h"
 #include "chain/storage/memory_db.h"
 #include "platform/consensus/checkpoint/mock_checkpoint.h"
 #include "platform/consensus/ordering/raft/algorithm/raft_test_util.h"
@@ -46,6 +48,12 @@ using ::testing::AnyNumber;
 using ::testing::Invoke;
 
 namespace {
+
+std::string LegacyFrame(const std::string& key, const std::string& value) {
+  const uint32_t k = key.size(), v = value.size();
+  return std::string(reinterpret_cast<const char*>(&k), 4) + key +
+         std::string(reinterpret_cast<const char*>(&v), 4) + value;
+}
 
 InstallSnapshot MakeChunk(uint64_t term, int leader_id, uint64_t last_index,
                           uint64_t last_term, uint64_t offset,
@@ -222,11 +230,24 @@ class RaftSnapshotFileTest : public ::testing::Test {
   std::string follower_log_;
 };
 
-// Test 1 : After a completed single-chunk transfer the committed snapshot file
-// exists on the follower's disk, and the temp file does not exist.
-TEST_F(RaftSnapshotFileTest, SnapshotFileWrittenToFollowerDisk) {
-  auto leader_storage = resdb::storage::NewMemoryDB();
-  leader_storage->SetValueWithVersion("k1", "v1", 0);
+class IndexedSnapshotTest : public RaftSnapshotFileTest,
+                            public ::testing::WithParamInterface<bool> {
+ protected:
+  std::unique_ptr<Storage> NewStore(const std::string& path) {
+    return GetParam() ? storage::NewResLevelDB(path + "_db")
+                      : storage::NewMemoryDB();
+  }
+};
+
+TEST_P(IndexedSnapshotTest, SnapshotFileWrittenToFollowerDisk) {
+  auto leader_storage = NewStore(leader_log_);
+  ASSERT_EQ(leader_storage->SetValueWithVersion("k1", "v1", 0), 0);
+  const auto prefix = storage::EncodeCompositeKeyPrefix("city", {"Davis"});
+  const auto index = storage::EncodeCompositeKey("city", {"Davis"}, "k2");
+  const std::string value("a\0b", 3);
+  ASSERT_EQ(leader_storage->SetValueWithSeq("k2", "previous", 6), 0);
+  ASSERT_EQ(leader_storage->SetValueWithSeq("k2", value, 7), 0);
+  ASSERT_EQ(leader_storage->CreateCompositeKey(index), 0);
   leader_storage->Flush();
 
   ResDBConfig leader_cfg = MakeConfig(leader_log_, /*self_id=*/1);
@@ -254,7 +275,8 @@ TEST_F(RaftSnapshotFileTest, SnapshotFileWrittenToFollowerDisk) {
       });
 
   ResDBConfig follower_cfg = MakeConfig(follower_log_, /*self_id=*/2);
-  auto follower_storage = resdb::storage::NewMemoryDB();
+  auto follower_storage = NewStore(follower_log_);
+  ASSERT_EQ(follower_storage->CreateCompositeKey(prefix + "stale"), 0);
   RaftRecovery follower_recovery(follower_cfg, nullptr, follower_storage.get(),
                                  nullptr);
   MockSignatureVerifier follower_verifier;
@@ -301,8 +323,20 @@ TEST_F(RaftSnapshotFileTest, SnapshotFileWrittenToFollowerDisk) {
       << "Temp file should not exist after completed transfer: " << temp_path;
 
   // Data must round-trip correctly.
-  EXPECT_EQ(follower_storage->GetValue("k1"), "v1");
+  EXPECT_THAT(follower_storage->GetByCompositeKeyPrefix(prefix),
+              ::testing::ElementsAre(index));
+  EXPECT_EQ(follower_storage->GetValueWithSeq("k2", 0),
+            std::make_pair(value, uint64_t{7}));
+  EXPECT_EQ(follower_storage->GetValueWithSeq("k2", 6).first, "previous");
+  EXPECT_EQ(follower_storage->GetValueWithVersion("k1", 0),
+            leader_storage->GetValueWithVersion("k1", 0));
+  EXPECT_EQ(follower_storage->GetAllItems().count(index), 0u);
+  if (!GetParam()) {
+    EXPECT_EQ(follower_storage->GetValue("k1"), "v1");
+  }
 }
+
+INSTANTIATE_TEST_SUITE_P(Backends, IndexedSnapshotTest, ::testing::Bool());
 
 // Test 2: A follower that has not received the final chunk starts fresh on the
 // next transfer.
@@ -697,7 +731,7 @@ TEST_F(RaftSnapshotFileTest, FollowerDiscardsOldTempFileOnNewOffsetZeroChunk) {
 
   // Simulate leader restarting the transfer. The follower must accept it and
   // discard the old partial snapshot.
-  const std::string second_data(100, 'B');
+  const std::string second_data = LegacyFrame("k", "v");
   auto c2 = MakeChunk(5, 1, 15, 5, 0, second_data, /*done=*/true);
   follower.ReceiveInstallSnapshot(
       std::make_unique<InstallSnapshot>(std::move(c2)));
@@ -709,12 +743,8 @@ TEST_F(RaftSnapshotFileTest, FollowerDiscardsOldTempFileOnNewOffsetZeroChunk) {
   // Snapshot index must have advanced.
   EXPECT_EQ(follower.GetSnapshotLastIndex(), 15u);
 
-  // The committed snapshot file on disk should contain exactly 'B'*100.
-  std::string on_disk = ReadFileContents(follower.GetSnapshotFilePath());
-  EXPECT_EQ(on_disk.size(), 100u);
-  EXPECT_TRUE(on_disk.find_first_not_of('B') == std::string::npos)
-      << "Committed snapshot file should contain only the second attempt's "
-         "data";
+  EXPECT_EQ(ReadFileContents(follower.GetSnapshotFilePath()), second_data);
+  EXPECT_EQ(follower_storage->GetValue("k"), "v");
 }
 
 // Test 6: A follower rejects a snapshot covering only entries that it has
@@ -872,10 +902,8 @@ TEST_F(RaftSnapshotFileTest, MultiChunkSnapshot) {
 
   // Build a 300-byte payload.
   const size_t chunk_size = 100;
-  std::string full_payload;
-  full_payload += std::string(chunk_size, 'A');  // chunk 0
-  full_payload += std::string(chunk_size, 'B');  // chunk 1
-  full_payload += std::string(chunk_size, 'C');  // chunk 2
+  const auto full_payload = LegacyFrame(
+      "k", std::string(91, 'A') + std::string(100, 'B') + std::string(100, 'C'));
 
   // Deliver chunks one at a time.
   for (size_t i = 0; i < 3; ++i) {

@@ -203,10 +203,18 @@ std::string ResLevelDB::GetValue(const std::string& key) {
 std::string ResLevelDB::GetRange(const std::string& min_key,
                                  const std::string& max_key) {
   std::string values = "[";
+  // Hide composite-key index entries from user-facing scans.
+  const std::string ck_prefix =
+      std::string(kCompositeKeyNamespace) + kCompositeKeyDelim;
+
   leveldb::Iterator* it = db_->NewIterator(leveldb::ReadOptions());
   bool first_iteration = true;
   for (it->Seek(min_key); it->Valid() && it->key().ToString() <= max_key;
        it->Next()) {
+    if (it->key().size() >= ck_prefix.size() &&
+        memcmp(it->key().data(), ck_prefix.data(), ck_prefix.size()) == 0) {
+      continue;
+    }
     if (!first_iteration) values.append(",");
     first_iteration = false;
     values.append(it->value().ToString());
@@ -478,6 +486,20 @@ int ResLevelDB::UpdateCompositeKey(const std::string& old_composite_key,
   batch.Put(new_composite_key, "");
   leveldb::Status s = db_->Write(leveldb::WriteOptions(), &batch);
   return s.ok() ? 0 : -1;
+}
+
+std::optional<Storage::SnapshotItems> ResLevelDB::GetSnapshotItems() {
+  if (!Flush(/*should_sync=*/true)) return std::nullopt;
+  SnapshotItems items;
+  std::unique_ptr<leveldb::Iterator> it(
+      db_->NewIterator(leveldb::ReadOptions()));
+  for (it->SeekToFirst(); it->Valid(); it->Next()) {
+    if (it->key() != ckpt_key) {
+      items.emplace_back(it->key().ToString(), it->value().ToString());
+    }
+  }
+  if (!it->status().ok()) return std::nullopt;
+  return items;
 }
 
 std::vector<std::string> ResLevelDB::GetByCompositeKeyPrefix(

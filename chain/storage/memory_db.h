@@ -94,6 +94,9 @@ class MemoryDB : public Storage {
       const std::string& prefix) override;
   int UpdateCompositeKey(const std::string& old_composite_key,
                          const std::string& new_composite_key) override;
+  std::optional<SnapshotItems> GetSnapshotItems() override;
+  int SetSnapshotItem(const std::string& key,
+                      const std::string& value) override;
 
  private:
   std::unordered_map<std::string, std::string> kv_map_;

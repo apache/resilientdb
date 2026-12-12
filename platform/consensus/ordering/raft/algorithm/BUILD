@@ -244,6 +244,8 @@ cc_test(
     deps = [
         ":test_raft",
         ":mock_leader_election_manager",
+        "//chain/storage:composite_key_codec",
+        "//chain/storage:leveldb",
         "//chain/storage:memory_db",
         "//platform/consensus/recovery:raft_recovery",
         "//platform/networkstrate:mock_replica_communicator",

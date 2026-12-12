@@ -80,6 +80,7 @@ class ResLevelDB : public Storage {
       const std::string& prefix) override;
   int UpdateCompositeKey(const std::string& old_composite_key,
                          const std::string& new_composite_key) override;
+  std::optional<SnapshotItems> GetSnapshotItems() override;
 
   bool UpdateMetrics();
 
