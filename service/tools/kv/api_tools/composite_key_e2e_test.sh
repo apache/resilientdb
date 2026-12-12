@@ -27,21 +27,11 @@
 
 set -u
 
-if [ ! -f WORKSPACE ]; then
-  echo "run this from the repository root"
-  exit 1
-fi
-
-# Leave no servers behind, even on Ctrl-C.
-trap 'killall -9 kv_service 2>/dev/null' EXIT INT TERM
-
-CONFIG=service/tools/config/interface/service.config
-CLI=bazel-bin/service/tools/kv/api_tools/kv_service_tools
-CERT_DIR=service/tools/data/cert
-FAILURES=0
+STARTUP_WAIT_SECONDS=${STARTUP_WAIT_SECONDS:-5}
+PIDS=()
 
 run() {
-  $CLI --config $CONFIG "$@" 2>/dev/null
+  "$CLI" --config "$CONFIG" "$@" 2>/dev/null
 }
 
 # Prints just the primary keys a query returned, sorted, space separated.
@@ -79,22 +69,100 @@ check() {
 }
 
 start_cluster() {
-  killall -9 kv_service 2>/dev/null
-  sleep 1
-  ./service/tools/kv/server_tools/start_kv_service.sh \
-      --define enable_leveldb=True > /dev/null 2>&1
-  sleep 5
+  stop_cluster
+  ensure_ports_available || return 1
+  local id pid
+  for id in 1 2 3 4 5; do
+    (
+      cd "$TEST_WORK_DIR" || exit 1
+      exec "$SERVER_PATH" "$SERVER_CONFIG" "$CERT_DIR/node${id}.key.pri" \
+          "$CERT_DIR/cert_${id}.cert" > "server$id.log" 2>&1
+    ) &
+    PIDS+=("$!")
+  done
+
+  sleep "$STARTUP_WAIT_SECONDS"
+  for pid in "${PIDS[@]}"; do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      echo "  FAIL kv_service process $pid exited during startup"
+      stop_cluster
+      return 1
+    fi
+  done
 }
 
-echo "== setup =="
-if [ ! -f "$CERT_DIR/cert_1.cert" ]; then
-  echo "  generating keys and certificates"
-  ./service/tools/kv/server_tools/generate_keys_and_certs.sh > /dev/null 2>&1
+stop_cluster() {
+  [ "${#PIDS[@]}" -gt 0 ] || return 0
+  # Exercise crash recovery. Only signal the servers this test launched.
+  kill -KILL "${PIDS[@]}" 2>/dev/null || true
+  wait "${PIDS[@]}" 2>/dev/null || true
+  PIDS=()
+}
+
+cleanup() {
+  stop_cluster
+  rm -rf -- "${TEST_WORK_DIR:?}"
+}
+
+ensure_ports_available() {
+  python3 - "$SERVER_CONFIG" "$CONFIG" <<'PY'
+import re
+import socket
+import sys
+
+ports = set()
+for config_path in sys.argv[1:]:
+    with open(config_path, encoding="utf-8") as config_file:
+        ports.update(int(port) for port in re.findall(
+            r'''["']?port["']?\s*:\s*(\d+)''', config_file.read()))
+
+for port in sorted(ports):
+    try:
+        with socket.socket() as probe:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            probe.bind(("127.0.0.1", port))
+    except OSError:
+        print(f"port {port} is already in use; refusing to stop another cluster",
+              file=sys.stderr)
+        sys.exit(1)
+PY
+}
+
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then
+  return 0
 fi
-bazel build //service/tools/kv/api_tools:kv_service_tools > /dev/null 2>&1 ||
-  { echo "  FAIL could not build the CLI"; exit 1; }
-rm -rf ./*_db
-start_cluster
+
+if [ ! -f WORKSPACE ]; then
+  echo "run this from the repository root"
+  exit 1
+fi
+
+REPO_ROOT=$(pwd -P)
+CONFIG="$REPO_ROOT/service/tools/config/interface/service.config"
+CLI="$REPO_ROOT/bazel-bin/service/tools/kv/api_tools/kv_service_tools"
+SERVER_CONFIG="$REPO_ROOT/service/tools/config/server/server.config"
+SERVER_PATH="$REPO_ROOT/bazel-bin/service/kv/kv_service"
+TEST_WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/resilientdb-composite-key-e2e.XXXXXX") || {
+  echo "FAIL: could not create an isolated test directory"
+  exit 1
+}
+CERT_DIR="$TEST_WORK_DIR/certs"
+FAILURES=0
+
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+echo "== setup =="
+bazel build //service/kv:kv_service \
+    //service/tools/kv/api_tools:kv_service_tools \
+    --define enable_leveldb=True > /dev/null 2>&1 ||
+  { echo "  FAIL could not build the server and CLI"; exit 1; }
+bash service/tools/config/generate_keys_and_certs.sh \
+    "$REPO_ROOT" "$CERT_DIR" "$CERT_DIR" 10000 1 \
+    127.0.0.1 127.0.0.1 127.0.0.1 127.0.0.1 127.0.0.1 \
+    > /dev/null 2>&1 || { echo "  FAIL could not generate certificates"; exit 1; }
+start_cluster || exit 1
 echo "  cluster started with a fresh database"
 
 echo "== store records =="
@@ -161,17 +229,17 @@ check "range scan hides index entries" \
          grep -acE '\[,|,,|,\]')" "0"
 
 echo "== restart: the index is on disk =="
-start_cluster
+start_cluster || exit 1
 check "index survived the restart" \
       "$(query by_owner_format shray,jpeg)" "photo:1 photo:2 "
 check "records survived the restart" "$(run --cmd get --key photo:1)" \
       "get key = photo:1 value = jpeg-1"
 
 echo "== teardown =="
-killall -9 kv_service 2>/dev/null
+stop_cluster
 echo "  cluster stopped"
 
-if [ $FAILURES -eq 0 ]; then
+if [ "$FAILURES" -eq 0 ]; then
   echo "PASS"
   exit 0
 fi
