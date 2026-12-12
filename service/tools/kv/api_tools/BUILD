@@ -19,6 +19,13 @@
 
 package(default_visibility = ["//visibility:public"])
 
+sh_test(
+    name = "composite_key_isolation_test",
+    size = "small",
+    srcs = ["composite_key_isolation_test.sh"],
+    data = ["composite_key_e2e_test.sh"],
+)
+
 cc_binary(
     name = "kv_service_tools",
     srcs = ["kv_service_tools.cpp"],
